@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>まとめて減らす</title>
+<style>
+  :root {
+    --green: #06C755; --red: #E5534B; --gray: #8a8a8a; --line: #e6e6e6;
+    --made-bg: #E3F1FF; --made-fg: #123C69; --bought-bg: #FFF1E0; --bought-fg: #7A3E00;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: #f6f6f6; color: #222;
+    font-family: -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    padding-bottom: calc(88px + env(safe-area-inset-bottom));
+  }
+  header { position: sticky; top: 0; z-index: 2; background: #fff; padding: 12px 16px 10px; border-bottom: 1px solid var(--line); }
+  h1 { margin: 0; font-size: 18px; }
+  .sub { color: var(--gray); font-size: 12px; margin-top: 2px; }
+  .modes { display: flex; gap: 8px; margin-top: 10px; }
+  .modes button {
+    flex: 1; padding: 9px 0; border-radius: 10px; border: 1px solid var(--line);
+    background: #fff; font-size: 15px; font-weight: 700; color: #555;
+  }
+  .modes button.on.use { background: var(--green); border-color: var(--green); color: #fff; }
+  .modes button.on.discard { background: var(--red); border-color: var(--red); color: #fff; }
+  main { padding: 12px 16px; }
+  .band { margin: 18px 0 8px; padding: 10px 12px; border-radius: 10px; font-size: 17px; font-weight: 700; }
+  .band:first-child { margin-top: 0; }
+  .band.made { background: var(--made-bg); color: var(--made-fg); }
+  .band.bought { background: var(--bought-bg); color: var(--bought-fg); }
+  .item { background: #fff; border-radius: 12px; margin-bottom: 8px; overflow: hidden; }
+  .item-name { display: flex; justify-content: space-between; padding: 10px 12px 4px; font-weight: 700; font-size: 16px; }
+  .item-name span { color: var(--gray); font-weight: 400; font-size: 13px; }
+  .lot { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-top: 1px solid #f2f2f2; min-height: 52px; }
+  .lot input[type=checkbox] { width: 24px; height: 24px; accent-color: var(--green); flex: none; }
+  body.discard .lot input[type=checkbox] { accent-color: var(--red); }
+  .lot label { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+  .lot .when { font-size: 14px; }
+  .lot .meta { font-size: 12px; color: var(--gray); }
+  .lot .meta.warn { color: var(--red); }
+  .stepper { display: none; align-items: center; gap: 4px; flex: none; }
+  .lot.checked .stepper { display: flex; }
+  .stepper button {
+    width: 34px; height: 34px; border-radius: 8px; border: 1px solid var(--line);
+    background: #fafafa; font-size: 18px; line-height: 1; color: #333;
+  }
+  .stepper output { min-width: 28px; text-align: center; font-weight: 700; font-size: 16px; }
+  .msg { text-align: center; color: var(--gray); padding: 40px 16px; line-height: 1.7; }
+  .msg.error { color: var(--red); }
+  footer {
+    position: fixed; left: 0; right: 0; bottom: 0; background: #fff; border-top: 1px solid var(--line);
+    padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+  }
+  #submit {
+    width: 100%; padding: 14px 0; border: 0; border-radius: 12px; font-size: 17px; font-weight: 700;
+    color: #fff; background: var(--green);
+  }
+  body.discard #submit { background: var(--red); }
+  #submit:disabled { background: #cfcfcf; }
+</style>
+<!-- LIFF SDK -->
+<script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+</head>
+<body>
+<header>
+  <h1>☑ まとめて減らす</h1>
+  <div class="sub" id="asof">読み込み中…</div>
+  <div class="modes">
+    <button type="button" class="use on" data-mode="use">🍽 使った</button>
+    <button type="button" class="discard" data-mode="discard">🗑 捨てた</button>
+  </div>
+</header>
+<main id="list"><div class="msg">在庫を読み込んでいます…</div></main>
+<footer><button id="submit" type="button" disabled>品目を選んでください</button></footer>
+
+<script>
+// ===== 設定（README の手順で値を入れてください） =====
+const LIFF_ID = 'ここにLIFF IDを入れる';           // 例: 2001234567-AbCdEfGh
+const API_URL = 'ここにGASのウェブアプリURLを入れる'; // 例: https://script.google.com/macros/s/xxxx/exec
+
+let mode = 'use';
+let data = null;
+const picked = new Map(); // key → { item, md, count, max }
+
+const $list = document.getElementById('list');
+const $submit = document.getElementById('submit');
+
+function showMessage(text, isError) {
+  $list.innerHTML = '';
+  const div = document.createElement('div');
+  div.className = 'msg' + (isError ? ' error' : '');
+  div.textContent = text;
+  $list.appendChild(div);
+}
+
+function el(tag, className, text) {
+  const e = document.createElement(tag);
+  if (className) e.className = className;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function render() {
+  $list.innerHTML = '';
+  if (!data.groups.length) {
+    showMessage('在庫はありません。');
+    return;
+  }
+  data.groups.forEach(function (g) {
+    $list.appendChild(el('div', 'band ' + g.kind, g.title));
+    g.items.forEach(function (it) {
+      const box = el('div', 'item');
+      const total = it.lots.reduce(function (s, l) { return s + l.count; }, 0);
+      const name = el('div', 'item-name', it.item);
+      name.appendChild(el('span', '', '計' + total + '個'));
+      box.appendChild(name);
+      it.lots.forEach(function (lot) {
+        box.appendChild(renderLot(it.item, lot));
+      });
+      $list.appendChild(box);
+    });
+  });
+  updateSubmit();
+}
+
+function renderLot(item, lot) {
+  const key = item + '\u0000' + lot.md;
+  const row = el('div', 'lot');
+  const id = 'c' + Math.random().toString(36).slice(2);
+  const cb = el('input');
+  cb.type = 'checkbox';
+  cb.id = id;
+  const label = el('label');
+  label.htmlFor = id;
+  label.appendChild(el('span', 'when', lot.label + '　残り' + lot.count + '個'));
+  label.appendChild(el('span', 'meta' + (lot.warn ? ' warn' : ''), lot.status + (lot.warn ? ' ⚠️' : '')));
+
+  const stepper = el('div', 'stepper');
+  const minus = el('button', '', '−');
+  const out = el('output', '', '1');
+  const plus = el('button', '', '+');
+  minus.type = plus.type = 'button';
+  stepper.append(minus, out, plus);
+
+  function setCount(n) {
+    const p = picked.get(key);
+    p.count = Math.max(1, Math.min(lot.count, n));
+    out.textContent = p.count;
+    updateSubmit();
+  }
+  cb.addEventListener('change', function () {
+    if (cb.checked) {
+      // 捨てるときはその日付の分を全部、使うときは1個から
+      picked.set(key, { item: item, md: lot.md, count: mode === 'discard' ? lot.count : 1, max: lot.count });
+      out.textContent = picked.get(key).count;
+    } else {
+      picked.delete(key);
+    }
+    row.classList.toggle('checked', cb.checked);
+    updateSubmit();
+  });
+  minus.addEventListener('click', function () { setCount(picked.get(key).count - 1); });
+  plus.addEventListener('click', function () { setCount(picked.get(key).count + 1); });
+
+  row.append(cb, label, stepper);
+  return row;
+}
+
+function updateSubmit() {
+  const n = picked.size;
+  const verb = mode === 'discard' ? '捨てる' : '減らす';
+  $submit.disabled = n === 0 || !liff.isInClient();
+  $submit.textContent = !liff.isInClient() ? 'LINEアプリの中で開いてください'
+    : n ? n + '件をまとめて' + verb : '品目を選んでください';
+}
+
+document.querySelectorAll('.modes button').forEach(function (b) {
+  b.addEventListener('click', function () {
+    mode = b.dataset.mode;
+    document.querySelectorAll('.modes button').forEach(function (x) { x.classList.toggle('on', x === b); });
+    document.body.classList.toggle('discard', mode === 'discard');
+    picked.clear();
+    if (data) render();
+  });
+});
+
+$submit.addEventListener('click', async function () {
+  const verb = mode === 'discard' ? 'まとめて捨てた' : 'まとめて使った';
+  const lines = [verb].concat(Array.from(picked.values()).map(function (p) {
+    return p.item + ' ' + p.count + ' ' + p.md;
+  }));
+  $submit.disabled = true;
+  $submit.textContent = '送信中…';
+  try {
+    // 自分の発言としてトークに送る。Bot はいつもどおりこのメッセージを処理して返信する
+    await liff.sendMessages([{ type: 'text', text: lines.join('\n') }]);
+    liff.closeWindow();
+  } catch (err) {
+    alert('送信できませんでした: ' + err.message);
+    updateSubmit();
+  }
+});
+
+(async function main() {
+  try {
+    await liff.init({ liffId: LIFF_ID });
+    if (!liff.isLoggedIn()) {
+      liff.login();
+      return;
+    }
+    const res = await fetch(API_URL + '?idToken=' + encodeURIComponent(liff.getIDToken()));
+    data = await res.json();
+    if (!data.ok) {
+      showMessage(data.error, true);
+      return;
+    }
+    const d = data.today.split('-');
+    document.getElementById('asof').textContent = Number(d[1]) + '/' + Number(d[2]) + '時点・チェックして下のボタンを押すとトークに送られます';
+    render();
+  } catch (err) {
+    showMessage('読み込めませんでした: ' + err.message, true);
+  }
+})();
+</script>
+</body>
+</html>
