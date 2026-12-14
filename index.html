@@ -31,8 +31,13 @@
   .band.made { background: var(--made-bg); color: var(--made-fg); }
   .band.bought { background: var(--bought-bg); color: var(--bought-fg); }
   .item { background: #fff; border-radius: 12px; margin-bottom: 8px; overflow: hidden; }
-  .item-name { display: flex; justify-content: space-between; padding: 10px 12px 4px; font-weight: 700; font-size: 16px; }
-  .item-name span { color: var(--gray); font-weight: 400; font-size: 13px; }
+  .item-name { display: flex; align-items: center; gap: 4px; padding: 10px 12px 4px; font-weight: 700; font-size: 16px; }
+  .item-name .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .item-name .dot + .name { margin-left: 4px; }
+  .item-name .total { color: var(--gray); font-weight: 400; font-size: 13px; flex: none; }
+  .dot { width: 14px; height: 14px; border-radius: 50%; flex: none; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 12px; font-size: 12px; color: #666; }
+  .legend > span { display: inline-flex; align-items: center; gap: 5px; }
   .lot { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-top: 1px solid #f2f2f2; min-height: 52px; }
   .lot input[type=checkbox] { width: 24px; height: 24px; accent-color: var(--green); flex: none; }
   body.discard .lot input[type=checkbox] { accent-color: var(--red); }
@@ -102,19 +107,45 @@ function el(tag, className, text) {
   return e;
 }
 
+// 栄養素の色の丸。色と名前は GAS から届く
+function dot(n) {
+  const d = el('span', 'dot');
+  d.style.background = n.color;
+  d.setAttribute('role', 'img');
+  d.setAttribute('aria-label', n.label);
+  return d;
+}
+
+function renderLegend(nutrients) {
+  const legend = el('div', 'legend');
+  nutrients.forEach(function (n) {
+    const s = el('span');
+    const d = dot(n);
+    d.setAttribute('aria-hidden', 'true');
+    s.append(d, n.label);
+    legend.appendChild(s);
+  });
+  return legend;
+}
+
 function render() {
   $list.innerHTML = '';
   if (!data.groups.length) {
     showMessage('在庫はありません。');
     return;
   }
+  const nutrients = data.nutrients || []; // GAS が古いバージョンの間は届かない
+  if (nutrients.length) $list.appendChild(renderLegend(nutrients));
   data.groups.forEach(function (g) {
     $list.appendChild(el('div', 'band ' + g.kind, g.title));
     g.items.forEach(function (it) {
       const box = el('div', 'item');
       const total = it.lots.reduce(function (s, l) { return s + l.count; }, 0);
-      const name = el('div', 'item-name', it.item);
-      name.appendChild(el('span', '', '計' + total + '個'));
+      const name = el('div', 'item-name');
+      nutrients.forEach(function (n) {
+        if ((it.nutrients || []).indexOf(n.key) >= 0) name.appendChild(dot(n));
+      });
+      name.append(el('span', 'name', it.item), el('span', 'total', '計' + total + '個'));
       box.appendChild(name);
       it.lots.forEach(function (lot) {
         box.appendChild(renderLot(it.item, lot));
